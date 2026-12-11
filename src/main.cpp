@@ -112,6 +112,21 @@ int main(int argc, char** argv) {
     app::App a;
     if (!forceNew) loadState(a);
 
+    // Battery gauge beside the hub. Charge moves slowly, so once a minute is
+    // plenty; the app only repaints when the whole-percent value changes.
+    constexpr int64_t kBatteryPollMs = 60000;
+    int64_t lastBatteryMs = 0;
+    auto pollBattery = [&](int64_t now) {
+        lastBatteryMs = now;
+        std::string src;
+        const int pct = dev::batteryPercent(&src);
+        if (pct != a.battery()) {
+            EDH_LOG("battery: %d%% (%s)", pct, src.empty() ? "no readable source" : src.c_str());
+        }
+        a.setBattery(pct);
+    };
+    pollBattery(dev::nowMs());
+
     // Signals arrive as readable bytes rather than as interrupts, which keeps
     // the whole loop free of async-signal-safety concerns.
     sigset_t mask;
@@ -188,6 +203,8 @@ int main(int argc, char** argv) {
             }
             running = false;
         }
+
+        if (now - lastBatteryMs >= kBatteryPollMs) pollBattery(now);
 
         // A press that is still down between polls still needs its hold steps,
         // and a finger that never lifted needs rescuing.

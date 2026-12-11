@@ -98,6 +98,12 @@ class App {
     bool menuOpen() const { return menuOpen_; }
 
     void setPlayerCount(int n);
+
+    // Battery charge 0..100 for the gauge beside the hub; -1 hides it.
+    // Repaints (and marks dirty) only when the value actually changes.
+    void setBattery(int percent);
+    int battery() const { return battery_; }
+    gfx::Rect batteryRect() const;
     void newGame();
     void openMenu();
     void closeMenu();
@@ -125,6 +131,7 @@ class App {
     void paintAll(Refresh r);
     void paintPanel(int i, bool digitsChanged, bool badgeChanged);
     void paintHub();
+    void paintBattery();
     void paintMenu();
     void renderPanelInto(gfx::Canvas& dst, int i) const;
 
@@ -142,6 +149,7 @@ class App {
 
     std::vector<Panel> panels_;
     gfx::Rect hub_{268, 368, 64, 64};
+    int battery_ = -1;
 
     bool menuOpen_ = false;
     bool exit_ = false;

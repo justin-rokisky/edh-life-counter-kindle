@@ -4,3 +4,4 @@ out/
 *.png
 *.zip
 .edh-*
+.DS_Store

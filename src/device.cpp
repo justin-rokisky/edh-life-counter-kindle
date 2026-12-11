@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +35,72 @@ int64_t nowMs() {
     struct timespec ts {};
     ::clock_gettime(CLOCK_MONOTONIC, &ts);
     return static_cast<int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// ---------------------------------------------------------------------------
+// Battery
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// First integer in `s`, or -1. Tolerates "87", "87%", " 87\n".
+int leadingInt(const char* s) {
+    while (*s && !std::isdigit(static_cast<unsigned char>(*s))) ++s;
+    if (!*s) return -1;
+    int v = 0;
+    while (std::isdigit(static_cast<unsigned char>(*s))) v = v * 10 + (*s++ - '0');
+    return v;
+}
+
+int readFirstInt(const char* path, bool isCommand) {
+    FILE* f = isCommand ? ::popen(path, "r") : std::fopen(path, "r");
+    if (!f) return -1;
+    char buf[64] = {0};
+    const bool ok = std::fgets(buf, sizeof buf, f) != nullptr;
+    if (isCommand) ::pclose(f);
+    else std::fclose(f);
+    const int v = ok ? leadingInt(buf) : -1;
+    return (v >= 0 && v <= 100) ? v : -1;
+}
+
+struct BatterySource {
+    const char* path;
+    bool isCommand;
+};
+
+const BatterySource kBatterySources[] = {
+    {"/sys/devices/system/yoshi_battery/yoshi_battery0/battery_capacity", false},  // K5: Touch, PW1
+    {"/sys/devices/system/wario_battery/wario_battery0/battery_capacity", false},  // PW2 and later
+    {"/sys/class/power_supply/max77696-battery/capacity", false},
+    {"/sys/class/power_supply/battery/capacity", false},
+    {"lipc-get-prop com.lab126.powerd battLevel 2>/dev/null", true},
+    {"gasgauge-info -c 2>/dev/null", true},
+};
+
+}  // namespace
+
+int batteryPercent(std::string* source) {
+    constexpr int kCount = static_cast<int>(sizeof kBatterySources / sizeof kBatterySources[0]);
+    static int known = -1;  // index of the source that worked last time
+
+    if (known >= 0) {
+        const int v = readFirstInt(kBatterySources[known].path, kBatterySources[known].isCommand);
+        if (v >= 0) {
+            if (source) *source = kBatterySources[known].path;
+            return v;
+        }
+        known = -1;  // stopped working; search again
+    }
+    for (int i = 0; i < kCount; ++i) {
+        const int v = readFirstInt(kBatterySources[i].path, kBatterySources[i].isCommand);
+        if (v >= 0) {
+            known = i;
+            if (source) *source = kBatterySources[i].path;
+            return v;
+        }
+    }
+    if (source) source->clear();
+    return -1;
 }
 
 // ---------------------------------------------------------------------------

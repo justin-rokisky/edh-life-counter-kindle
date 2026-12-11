@@ -444,6 +444,56 @@ void App::paintHub() {
     }
 }
 
+// --- battery gauge -----------------------------------------------------------
+//
+// Lives in empty table space next to the hub: right of it in the 2-4 player
+// layouts (the strip between the top and bottom rows), below it in the 5
+// player layout (the column between the side seats). Never overlaps a panel,
+// so it needs no hit testing and no panel ever paints over it.
+
+inline constexpr int kBatteryLow = 15;
+
+Rect App::batteryRect() const {
+    if (panels_.size() == 5) return {hub_.x - 14, hub_.bottom() + 10, hub_.w + 28, 72};
+    return {hub_.right() + 12, hub_.y, 104, hub_.h};
+}
+
+void App::setBattery(int percent) {
+    if (percent > 100) percent = 100;
+    if (percent < -1) percent = -1;
+    if (percent == battery_) return;
+    battery_ = percent;
+    if (menuOpen_) return;  // the menu covers it; paintAll redraws on close
+    paintBattery();
+    markDirty(batteryRect(), Refresh::Partial);
+}
+
+void App::paintBattery() {
+    const Rect box = batteryRect();
+    screen_.fill(box, kWhite);
+    if (battery_ < 0) return;
+
+    const bool low = battery_ <= kBatteryLow;
+    const uint8_t fg = low ? kWhite : kBlack;
+    const uint8_t bg = low ? kBlack : kWhite;
+    if (low) roundRect(screen_, box, 12, bg);
+
+    // Body and terminal nub, with a fill bar proportional to charge.
+    const int bodyW = 46, bodyH = 22, nubW = 5, nubH = 10;
+    const Rect body{box.x + (box.w - bodyW - nubW) / 2, box.y + 8, bodyW, bodyH};
+    // Outline by hand: roundFrame always clears its interior to white.
+    roundRect(screen_, body, 4, fg);
+    roundRect(screen_, body.inset(3), 1, bg);
+    screen_.fill({body.right(), body.y + (bodyH - nubH) / 2, nubW, nubH}, fg);
+    const Rect inner = body.inset(5);
+    int fillW = inner.w * battery_ / 100;
+    if (battery_ > 0 && fillW < 2) fillW = 2;
+    screen_.fill({inner.x, inner.y, fillW, inner.h}, fg);
+
+    const Rect textBox{box.x, body.bottom() + 4, box.w, box.bottom() - body.bottom() - 8};
+    gfx::drawTextCentered(screen_, std::to_string(battery_), textBox, 26.0f, fg, 0.04f);
+}
+
 void App::paintAll(Refresh r) {
     screen_.fillAll(kWhite);
     Canvas panel;
@@ -452,6 +502,7 @@ void App::paintAll(Refresh r) {
         screen_.blitRotated(panel, panels_[i].rect, panels_[i].rot);
     }
     paintHub();
+    paintBattery();
     dirty_.clear();
     markDirty(screen_.bounds(), r);
 }

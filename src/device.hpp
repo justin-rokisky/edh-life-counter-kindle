@@ -17,6 +17,11 @@ namespace dev {
 
 int64_t nowMs();
 
+// Battery charge 0..100, or -1 if it cannot be read. Tries the Kindle sysfs
+// gauges, then the generic power_supply class, then asks powerd over lipc.
+// Remembers the first source that works; `source` names it (for the log).
+int batteryPercent(std::string* source = nullptr);
+
 class Display {
   public:
     ~Display();
