@@ -1,0 +1,6 @@
+out/
+*.o
+*.pgm
+*.png
+*.zip
+.edh-*
