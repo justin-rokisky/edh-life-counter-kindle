@@ -1,181 +1,107 @@
-# EDH Life Counter — Kindle Touch (D01200)
+# EDH Life Counter — Kindle Touch
 
-A life counter for 2–5 player Commander games, running as a native C++ app on a
-jailbroken Kindle Touch. Life totals only: no commander damage, no poison, no
-counters.
+<p align="center">
+  <img src="static/edhlife-kindle-touch.jpeg" alt="The life counter running on a Kindle Touch: three players, totals 41, 41 and 39, with the menu button and a battery gauge reading 96 in the middle" width="360">
+</p>
 
-Lay the Kindle flat in the middle of the table. Each player gets a panel turned
-toward their seat. Tap the left half of your panel to lose 1, the right half to
-gain 1. Hold either half to change by 5 at a time.
+A life counter for 2–5 player Commander games, running as a native app on a
+jailbroken Kindle Touch (D01200). Lay the Kindle flat in the middle of the
+table: each player gets a panel turned toward their seat. Life totals only — no
+commander damage, poison or counters.
+
+## Using it
+
+| Action | Result |
+| --- | --- |
+| Tap the left half of your panel | −1 |
+| Tap the right half | +1 |
+| Hold either half | ±5 every 320 ms, applied when you lift |
+| Tap the centre button | menu: player count, NEW GAME, UNDO, EXIT |
+
+Everyone starts at 40. A small badge shows the running change for the current
+exchange and clears three seconds after the last tap. The player count takes
+effect on NEW GAME. The game is saved to `state.txt`, so an exit, crash or flat
+battery resumes where you left off.
+
+The gauge beside the centre button shows battery charge and turns black at 15%
+or below. Expect roughly a day of continuous play; turn on airplane mode first.
+
+## Installing
+
+Unzip `edhlife-kual.zip` into `extensions/` at the Kindle's USB root, eject,
+and launch **EDH Life Counter** from KUAL. Updating works the same way and keeps
+your saved game.
+
+## Debug log
+
+Debug builds (the default) write `extensions/edhlife/log.txt`: firmware
+version, display and touch detection, every tap, screen refreshes, battery
+readings and crashes. If something misbehaves, plug in the Kindle and grab that
+file. Turn it on or off from **KUAL → EDH debug log**. The log rotates at 512 KB.
+
+Release builds (`LOG=0`, below) compile logging out entirely.
+
+If the display or touch comes out wrong on your unit, these environment
+variables fix it without a rebuild (set them in `bin/launch.sh`):
+`EDH_INVERT` / `EDH_NO_INVERT` for the palette, and `EDH_TOUCH_SWAP`,
+`EDH_TOUCH_FLIPX`, `EDH_TOUCH_FLIPY` for touch orientation.
 
 ## Building
 
-Build in the container. The toolchain compiles GCC and glibc from source
-against a 2009-era kernel's headers, which is miserable on macOS and routine
-on Linux.
+Build on Linux, in the container. You need about 10 GB of free disk.
 
 ```sh
 docker build -t edh-build .
 docker run -it --rm -v "$PWD":/work edh-build
-# then, inside:
-./scripts/build-all.sh
+# inside:
+KOX_TARGET=kindle5 ./scripts/build-all.sh
 ```
 
-That builds the cross toolchain (30–60 minutes, mostly silent), then FBInk,
-then the app, then verifies the result. Re-running it skips whatever is
-already done. You want `out/edhlife-kual.zip` at the end.
+This builds the cross toolchain (30–60 minutes, mostly silent), then FBInk,
+then the app, then checks the result. Re-running skips finished steps. The
+output is `out/edhlife-kual.zip`.
 
-The container runs as a non-root `builder` user because crosstool-ng refuses
-to run as root.
+`KOX_TARGET=kindle5` matters: koxtoolchain's `kindle5` target is the one for
+the Touch (Cortex-A8, soft-float, glibc 2.12). The script would otherwise pick
+`kindle`, which is for the Kindle 2/3.
 
-Individual steps, if you need them:
+For a release build without logging, after the first full build:
 
 ```sh
-./scripts/build-toolchain.sh   # koxtoolchain, target resolved at runtime
-./scripts/build-fbink.sh       # static libfbink.a
-./scripts/build-app.sh         # tests, cross-compile, package
-./scripts/verify.sh            # arch, linkage and package checks
+make package FBINK_DIR=~/FBInk CROSS_PREFIX=arm-kindle5-linux-gnueabi- LOG=0
 ```
 
-And on the host, with no cross compiler at all:
+On any machine, with no cross compiler:
 
 ```sh
-make test      # rotation, hit testing, undo, save format
-make sim       # renders every layout to out/*.pgm so you can look at them
+make test   # rotation, hit testing, undo, save format
+make sim    # renders every layout to out/*.pgm
 ```
-
-`CLAUDE.md` is the brief for an agent doing this unattended; it is also the
-shortest list of the things that go wrong.
-
-## Installing
-
-Unzip `out/edhlife-kual.zip` into `extensions/` at the Kindle's USB root, eject,
-and launch from KUAL. No `chmod` — the launcher sets its own execute bit.
-
-## Before you build anything, check two hardware facts
-
-The Kindle Touch's display driver is genuinely ambiguous in the public record.
-FBInk's own sources and KOReader's device definition both treat it as an
-**mxcfb** device with selectable waveforms, while a lot of older documentation
-describes the **legacy einkfb** driver with an inverted grayscale palette. The
-two imply different refresh behaviour and opposite pixel values.
-
-Rather than guess, the code asks FBInk at runtime and adapts. But you should
-still look, because it tells you what refresh quality to expect:
-
-```sh
-fbink -e          # check is_kindle_legacy, inverted_grayscale, bpp
-evtest /dev/input/event3   # should report a device named "zforce"
-```
-
-If `bpp` is not 8 or 16, run `fbdepth -d 8` before launching.
-
-If the palette probe is wrong on your unit, override it without recompiling:
-`EDH_INVERT=1` or `EDH_NO_INVERT=1`.
-
-## Building
-
-The cross toolchain is NiLuJe's koxtoolchain. The target that covers the
-K4/Touch/PW1 generation is `kindle` — soft-float armel, glibc 2.12, kernel
-2.6.31 headers:
-
-```sh
-git clone --recursive --depth=1 https://github.com/koreader/koxtoolchain
-cd koxtoolchain && ./gen-tc.sh kindle
-export PATH="$HOME/x-tools/arm-kindle-linux-gnueabi/bin:$PATH"
-```
-
-Then FBInk, statically, for the same target:
-
-```sh
-git clone --recursive https://github.com/NiLuJe/FBInk
-cd FBInk
-make CROSS_TC=arm-kindle-linux-gnueabi KINDLE=1 MINIMAL=1 DRAW=1 INPUT=1 static
-```
-
-Then this app. The binary statically links libstdc++ and libgcc, so C++17 works
-despite the device's decade-old runtime:
-
-```sh
-make package FBINK_DIR=/path/to/FBInk
-```
-
-Unzip `out/edhlife-kual.zip` into `/mnt/us/extensions/` and launch from KUAL.
-No `chmod` needed — the launcher sets its own execute bit.
-
-You do not need SSH for any of this. On every run the launcher writes
-`log.txt` next to the binary, recording the framebuffer driver, palette, bit
-depth, touch device and its axis ranges. If something misbehaves, replug and
-read that file.
-
-## Controls
-
-| Action | Result |
-| --- | --- |
-| Tap left half of a panel | −1 |
-| Tap right half of a panel | +1 |
-| Hold either half | ±5 every 320 ms, applied when you lift |
-| Tap the hub (centre) | menu |
-| Menu → NEW GAME | reset everyone to 40 |
-| Menu → UNDO | take back the last burst of changes |
-
-A small signed badge in the corner of each panel shows the running change for
-the current exchange and clears three seconds after the last tap. The player
-count is set in the menu and takes effect on NEW GAME. Everyone always starts
-at 40 (`app::kStartLife`). State is saved to `state.txt` next to the binary, so
-an accidental exit or a crash mid-game resumes where you left off.
 
 ## How it is put together
 
 | File | Responsibility |
 | --- | --- |
-| `src/gfx.*` | `Rect`/`Rot` geometry, an 8-bit `Canvas`, rotated blitting, and a scalable stroke font built from line segments and arcs rendered by distance field. No font file, no dependencies. |
-| `src/app.*` | Seat layouts, the life model, hit testing, and all painting. Knows nothing about hardware. Owns a 600×800 canvas and reports which rectangles changed. |
-| `src/device.*` | The only file that touches hardware: `/dev/fb0` mmap, FBInk refreshes, and the zForce evdev stream. |
-| `src/main.cpp` | `poll()` over touch, a `timerfd`, and a `signalfd`. |
-| `tools/sim.cpp` | Drives the real `App` on the host and dumps PGMs. |
-| `tools/selftest.cpp` | Checks the fiddly invariants. |
+| `src/gfx.*` | Geometry, an 8-bit canvas, rotated blitting, and a built-in stroke font. No dependencies. |
+| `src/app.*` | Seat layouts, the life model, hit testing and all painting. Knows nothing about hardware. |
+| `src/device.*` | The only hardware code: `/dev/fb0`, FBInk refreshes, the touch stream, the battery. |
+| `src/main.cpp` | Event loop: `poll()` over touch, a timer and signals. |
+| `src/log.*` | The optional debug log. |
+| `kual/` | KUAL menu and `launch.sh`, which stops the Kindle UI and restores it on exit, even after a crash. |
+| `tools/` | Self-test, simulator, font test. |
 
-### Things worth knowing if you change it
+A few design choices worth knowing before changing things:
 
-**Rotation.** FBInk cannot draw rotated text, and the framebuffer's rotation is
-global, so mixed per-seat orientations have to be done by hand. Each panel is
-rendered upright into its own `Canvas` and then rotate-blitted into place by
-`Canvas::blitRotated`. `screenToReader` is the exact inverse and is what makes
-"left half" mean the player's left rather than the screen's. The self-test
-round-trips every pixel of several panels through both directions.
+- **Rotation.** Each panel is drawn upright, then rotated into place;
+  `screenToReader` is the exact inverse, so "left half" means the player's left.
+- **Refreshes.** E-ink is slow, so only what changed is redrawn, in pure black
+  and white. Every 20 updates a panel does one flashing refresh to clear
+  ghosting (`kPartialsBeforeFlash`).
+- **Touch.** The infrared frame picks up card edges and sleeves, so the app
+  ignores an 8 px margin inside each panel, bounces within 90 ms, and presses
+  longer than 12 s. It grabs the touch device so the Kindle UI doesn't react
+  to taps.
 
-**Refresh discipline.** E-ink is slow, so the app never redraws more than it
-must. A tap repaints one panel's digits and badge; a hold repaints only the
-badge until you lift, because stepping the big digits at every hold interval
-would queue several hundred milliseconds of updates behind each other and
-smear. Fast updates are pushed as pure black and white (`push(..., pureBW)`),
-since the non-flashing waveform leaves intermediate grays on screen as they
-were and they accumulate as fuzz. Every 20 digit updates a panel spends one
-flashing refresh to clear ghosting; `kPartialsBeforeFlash` is the knob, and the
-right value is whatever looks clean on your panel.
-
-**Touch.** The zForce frame is infrared, so card edges and shirt cuffs that
-graze the bezel register as touches. Three defences: an 8 px dead margin inside
-each panel, a 90 ms refractory period after a release, and a 12 second stuck
-press timeout. The device is grabbed with `EVIOCGRAB`, without which the Kindle
-framework also sees the taps and pops its own UI over the app. Axis ranges come
-from `EVIOCGABS` rather than assuming 0–4095; if the orientation comes out
-wrong, `EDH_TOUCH_SWAP`, `EDH_TOUCH_FLIPX` and `EDH_TOUCH_FLIPY` fix it without
-a rebuild.
-
-**The launcher matters as much as the binary.** `kual/bin/launch.sh` re-execs
-under `setsid` before stopping the framework, because KUAL runs its actions
-inside the framework's own process group and would otherwise kill the script it
-just started. Restoring the UI and the screensaver happens in a `trap`, so a
-segfault still gives you your Kindle back.
-
-## Tuning
-
-Most of what you would want to change is a named constant:
-
-- `app::kHoldDelayMs`, `kHoldRepeatMs`, `kHoldStep` — hold feel
-- `app::kBadgeLingerMs` — how long the running change stays up
-- `App::kPartialsBeforeFlash` — ghosting vs. flashing trade-off
-- `kDigitComfort` in `app.cpp` — how much of each panel the digits fill
-- `seatLayout()` — panel rectangles and rotations; `make sim` shows the result
+Tuning knobs are named constants: `kHoldDelayMs`, `kHoldRepeatMs`, `kHoldStep`
+and `kBadgeLingerMs` in `app.hpp`, `kDigitComfort` in `app.cpp`, and
+`seatLayout()` for the panel arrangement (`make sim` shows the result).
