@@ -22,6 +22,7 @@
 
 #include "app.hpp"
 #include "device.hpp"
+#include "log.hpp"
 
 namespace {
 
@@ -34,10 +35,14 @@ std::string statePath() {
 
 void loadState(app::App& a) {
     std::ifstream in(statePath());
-    if (!in) return;
+    if (!in) {
+        EDH_LOG("state: no saved state at %s", statePath().c_str());
+        return;
+    }
     std::ostringstream ss;
     ss << in.rdbuf();
     a.deserialise(ss.str());
+    EDH_LOG("state: loaded %zu bytes from %s", ss.str().size(), statePath().c_str());
 }
 
 // Written via a temporary file and rename so a yank of the USB cable or a
@@ -47,11 +52,18 @@ void saveState(const app::App& a) {
     const std::string tmp = path + ".tmp";
     {
         std::ofstream out(tmp, std::ios::trunc);
-        if (!out) return;
+        if (!out) {
+            EDH_LOG("state: cannot write %s", tmp.c_str());
+            return;
+        }
         out << a.serialise();
         out.flush();
     }
-    ::rename(tmp.c_str(), path.c_str());
+    if (::rename(tmp.c_str(), path.c_str()) != 0) {
+        EDH_LOG("state: rename to %s failed: %s", path.c_str(), std::strerror(errno));
+    } else {
+        EDH_LOG("state: saved");
+    }
 }
 
 void armTimer(int tfd, int64_t deadlineMs, int64_t nowMs) {
@@ -73,20 +85,29 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--new") == 0) forceNew = true;
     }
 
+    edhlog::open(::getenv("EDH_LOG_FILE"));
+    EDH_LOG("=== edhlife start (built " __DATE__ " " __TIME__ ")%s", forceNew ? " --new" : "");
+
     dev::Display display;
     std::string err;
     if (!display.open(err)) {
         std::fprintf(stderr, "display: %s\n", err.c_str());
+        EDH_LOG("display: open failed: %s", err.c_str());
+        edhlog::close();
         return 1;
     }
     std::fprintf(stderr, "display: %s\n", display.describe().c_str());
+    EDH_LOG("display: %s", display.describe().c_str());
 
     dev::Touch touch;
     if (!touch.open(app::kScreenW, app::kScreenH, err)) {
         std::fprintf(stderr, "touch: %s\n", err.c_str());
+        EDH_LOG("touch: open failed: %s", err.c_str());
+        edhlog::close();
         return 1;
     }
     std::fprintf(stderr, "touch: %s\n", touch.describe().c_str());
+    EDH_LOG("touch: %s", touch.describe().c_str());
 
     app::App a;
     if (!forceNew) loadState(a);
@@ -107,6 +128,8 @@ int main(int argc, char** argv) {
     auto flush = [&]() {
         for (const auto& d : a.takeDirty()) {
             const bool flash = d.refresh == app::Refresh::Flash;
+            EDH_LOG("refresh: %dx%d+%d+%d %s", d.rect.w, d.rect.h, d.rect.x, d.rect.y,
+                    flash ? "flash" : "fast");
             // Snap to pure black and white for fast updates: the non-flashing
             // waveform leaves anything in between on screen as it was.
             display.push(a.screen(), d.rect, !flash);
@@ -130,6 +153,7 @@ int main(int argc, char** argv) {
         const int n = ::poll(fds, 3, 1000);
         if (n < 0) {
             if (errno == EINTR) continue;
+            EDH_LOG("poll failed: %s", std::strerror(errno));
             break;
         }
 
@@ -139,6 +163,8 @@ int main(int argc, char** argv) {
             events.clear();
             touch.read(events);
             for (const auto& e : events) {
+                EDH_LOG("touch: %s at %d,%d",
+                        e.kind == dev::Touch::Event::Kind::Down ? "down" : "up", e.x, e.y);
                 if (e.kind == dev::Touch::Event::Kind::Down) {
                     a.onPressDown(e.x, e.y, e.tMs);
                     dirtyState = true;
@@ -155,7 +181,13 @@ int main(int argc, char** argv) {
             a.onTimer(now);
         }
 
-        if (fds[2].revents & POLLIN) running = false;
+        if (fds[2].revents & POLLIN) {
+            struct signalfd_siginfo si {};
+            if (::read(sfd, &si, sizeof si) == static_cast<ssize_t>(sizeof si)) {
+                EDH_LOG("signal %u received, exiting", si.ssi_signo);
+            }
+            running = false;
+        }
 
         // A press that is still down between polls still needs its hold steps,
         // and a finger that never lifted needs rescuing.
@@ -163,7 +195,10 @@ int main(int argc, char** argv) {
         events.clear();
         touch.checkStuck(events);
         for (const auto& e : events) {
-            if (e.kind == dev::Touch::Event::Kind::Up) a.onRelease(e.tMs);
+            if (e.kind == dev::Touch::Event::Kind::Up) {
+                EDH_LOG("touch: stuck press released after timeout");
+                a.onRelease(e.tMs);
+            }
         }
 
         flush();
@@ -176,10 +211,13 @@ int main(int argc, char** argv) {
         }
     }
 
+    EDH_LOG("exiting (wantsExit=%d)", a.wantsExit() ? 1 : 0);
     saveState(a);
     touch.close();
     display.close();
     if (sfd >= 0) ::close(sfd);
     if (tfd >= 0) ::close(tfd);
+    EDH_LOG("=== edhlife clean exit");
+    edhlog::close();
     return 0;
 }

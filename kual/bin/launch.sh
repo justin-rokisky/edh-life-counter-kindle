@@ -10,7 +10,21 @@
 #     binary segfaults, the Kindle still comes back.
 
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-LOG="$DIR/log.txt"
+
+# Logging is on only while the `debug` marker file exists (debug builds ship
+# with it; toggle it from the KUAL menu or by deleting it over USB). Release
+# builds have no marker and the binary has logging compiled out.
+if [ -f "$DIR/debug" ]; then
+    LOG="$DIR/log.txt"
+    # Keep the userstore tidy: one previous log, ~512 KB each.
+    if [ -z "$EDH_DETACHED" ] && [ -f "$LOG" ]; then
+        size=$(wc -c <"$LOG" 2>/dev/null | tr -d ' ')
+        [ "${size:-0}" -gt 524288 ] && mv -f "$LOG" "$DIR/log.old.txt"
+    fi
+    EDH_LOG_FILE="$LOG" export EDH_LOG_FILE
+else
+    LOG=/dev/null
+fi
 
 if [ -z "$EDH_DETACHED" ]; then
     EDH_DETACHED=1 export EDH_DETACHED
@@ -44,7 +58,11 @@ chmod +x "$DIR/bin/edhlife" 2>/dev/null
 # this log. Replug and open it to read them; no SSH needed.
 echo "--- device ---"
 uname -a 2>/dev/null
+cat /etc/prettyversion.txt 2>/dev/null
 [ -x /usr/sbin/eips ] && fbset 2>/dev/null | head -5
+ls -l /dev/input/ 2>/dev/null
+cat /proc/bus/input/devices 2>/dev/null | grep -E "^N:|^H:"
+echo "args: $*"
 
 # Without this the device suspends mid-game and stops responding to touch.
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null

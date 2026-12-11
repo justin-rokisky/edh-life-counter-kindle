@@ -4,15 +4,22 @@
 #   make kindle FBINK_DIR=../FBInk cross-compiled ARM binary
 #   make package FBINK_DIR=...     the above, zipped as a KUAL extension
 #
+#   LOG=1 (default)  debug build: diagnostic logging compiled in, written to
+#                    edhlife/log.txt while the edhlife/debug marker exists
+#                    (toggle it from the KUAL menu). Ships with logging ON.
+#   LOG=0            release build: logging compiled out, no debug menu items,
+#                    no marker. `make package FBINK_DIR=... LOG=0`
+#
 # Cross toolchain: build NiLuJe's koxtoolchain with `./gen-tc.sh kindle`
 # (that target covers the K4/Touch/PW1 generation), then put
 # ~/x-tools/arm-kindle-linux-gnueabi/bin on PATH.
 
 CROSS_PREFIX ?= arm-kindle-linux-gnueabi-
 FBINK_DIR    ?=
+LOG          ?= 1
 
 SRC      := src/gfx.cpp src/app.cpp
-DEV_SRC  := $(SRC) src/device.cpp src/main.cpp
+DEV_SRC  := $(SRC) src/device.cpp src/main.cpp src/log.cpp
 SIM_SRC  := $(SRC) tools/sim.cpp
 
 WARN     := -Wall -Wextra -Wpedantic
@@ -25,7 +32,11 @@ ARMFLAGS := -mcpu=cortex-a8 -mfpu=neon -mfloat-abi=softfp -mno-unaligned-access
 # Carry our own C++ runtime: the device's libstdc++ predates C++17 by a decade.
 LINKFLAGS := -static-libstdc++ -static-libgcc -Wl,--gc-sections
 
-.PHONY: all sim test kindle package clean fonttest
+# glibc 2.12 keeps clock_gettime in librt (it only moved into libc in 2.17).
+# librt.so.1 is part of the device's glibc, so linking it dynamically is safe.
+LDLIBS   := -lrt
+
+.PHONY: all sim test kindle package clean fonttest FORCE
 
 all: test sim
 
@@ -60,10 +71,14 @@ kindle:
 else
 kindle: out/edhlife
 
-out/edhlife: $(DEV_SRC) src/gfx.hpp src/app.hpp src/device.hpp | out
-	$(CROSS_PREFIX)g++ $(COMMON) $(ARMFLAGS) -DEDH_USE_FBINK=1 \
+# Rebuild when LOG flips: the stamp's contents change only when its value does.
+out/logflag: FORCE | out
+	@echo "$(LOG)" | cmp -s - $@ || echo "$(LOG)" > $@
+
+out/edhlife: $(DEV_SRC) src/gfx.hpp src/app.hpp src/device.hpp src/log.hpp out/logflag | out
+	$(CROSS_PREFIX)g++ $(COMMON) $(ARMFLAGS) -DEDH_USE_FBINK=1 -DEDH_LOGGING=$(LOG) \
 	  -I$(FBINK_DIR) -o $@ $(DEV_SRC) \
-	  $(FBINK_DIR)/Release/libfbink.a $(LINKFLAGS)
+	  $(FBINK_DIR)/Release/libfbink.a $(LINKFLAGS) $(LDLIBS)
 	$(CROSS_PREFIX)strip $@
 	@echo "built $@"
 endif
@@ -71,12 +86,21 @@ endif
 # ------------------------------------------------------------------ package
 package: kindle
 	rm -rf out/pkg && mkdir -p out/pkg/edhlife/bin
-	cp -r kual/config.xml kual/menu.json out/pkg/edhlife/
+	cp kual/config.xml out/pkg/edhlife/
 	cp kual/bin/launch.sh out/pkg/edhlife/bin/
 	cp out/edhlife out/pkg/edhlife/bin/
+ifeq ($(LOG),0)
+	cp kual/menu.json out/pkg/edhlife/menu.json
+else
+	cp kual/menu.debug.json out/pkg/edhlife/menu.json
+	cp kual/bin/log.sh out/pkg/edhlife/bin/
+	chmod +x out/pkg/edhlife/bin/log.sh
+	touch out/pkg/edhlife/debug
+endif
 	chmod +x out/pkg/edhlife/bin/launch.sh out/pkg/edhlife/bin/edhlife
+	rm -f out/edhlife-kual.zip
 	cd out/pkg && zip -qr ../edhlife-kual.zip edhlife
-	@echo "wrote out/edhlife-kual.zip — unzip into /mnt/us/extensions/"
+	@echo "wrote out/edhlife-kual.zip (LOG=$(LOG)) — unzip into /mnt/us/extensions/"
 
 out:
 	@mkdir -p out

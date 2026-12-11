@@ -25,12 +25,14 @@ fi
 # MINIMAL=1  drop features we don't use
 # DRAW=1     rectangle fills
 # INPUT=1    touch device discovery
-# static     we link libfbink.a, not a shared object
+# staticlib  we link libfbink.a, not a shared object. (Not `static`: that
+#            also builds the fbink CLI tool, which refuses to build under
+#            MINIMAL without bitmap fonts, and which we never ship.)
 #
 # Deliberately NOT passing LEGACY=1: that means a firmware 2.x build, not an
 # old display driver, and is wrong for a FW 5.x Touch.
 say "Building FBInk (CROSS_TC=$CROSS_TC)"
-make CROSS_TC="$CROSS_TC" KINDLE=1 MINIMAL=1 DRAW=1 INPUT=1 static
+make CROSS_TC="$CROSS_TC" KINDLE=1 MINIMAL=1 DRAW=1 INPUT=1 staticlib
 
 [ -f Release/libfbink.a ] || die "Build finished but Release/libfbink.a is missing."
 

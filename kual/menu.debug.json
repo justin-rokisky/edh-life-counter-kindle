@@ -1,0 +1,28 @@
+{
+  "items": [
+    {
+      "name": "EDH Life Counter",
+      "priority": -999,
+      "exitmenu": true,
+      "status": false,
+      "action": "bin/launch.sh"
+    },
+    {
+      "name": "EDH Life Counter (new game)",
+      "priority": -998,
+      "exitmenu": true,
+      "status": false,
+      "action": "bin/launch.sh",
+      "params": "--new"
+    },
+    {
+      "name": "EDH debug log",
+      "priority": -997,
+      "items": [
+        {"name": "Log ON",    "action": "bin/log.sh", "params": "on",    "exitmenu": false, "status": false},
+        {"name": "Log OFF",   "action": "bin/log.sh", "params": "off",   "exitmenu": false, "status": false},
+        {"name": "Clear log", "action": "bin/log.sh", "params": "clear", "exitmenu": false, "status": false}
+      ]
+    }
+  ]
+}

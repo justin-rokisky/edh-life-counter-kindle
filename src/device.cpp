@@ -14,6 +14,8 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "log.hpp"
+
 #if EDH_USE_FBINK
 #include <fbink.h>
 #endif
@@ -58,6 +60,12 @@ bool Display::open(std::string& err) {
     inverted_ = st.inverted_grayscale;
     legacy_ = st.is_kindle_legacy;
     deviceName_ = st.device_name ? st.device_name : "?";
+    EDH_LOG("fbink: %s device=%s codename=%s id=%u legacy=%d inverted=%d "
+            "screen=%ux%u bpp=%u rotate=%u",
+            fbink_version(), deviceName_.c_str(), st.device_codename,
+            static_cast<unsigned>(st.device_id), st.is_kindle_legacy ? 1 : 0,
+            st.inverted_grayscale ? 1 : 0, st.screen_width, st.screen_height, st.bpp,
+            static_cast<unsigned>(st.current_rota));
 #else
     err =
         "built without FBInk: there is no safe way to trigger an e-ink refresh. "
@@ -86,6 +94,11 @@ bool Display::open(std::string& err) {
     stride_ = static_cast<int>(fix.line_length);
     xoff_ = static_cast<int>(var.xoffset);
     yoff_ = static_cast<int>(var.yoffset);
+    EDH_LOG("fb: id=%s xres=%u yres=%u virt=%ux%u off=%u,%u bpp=%u gray=%u rotate=%u "
+            "line_length=%u smem_len=%u",
+            fix.id, var.xres, var.yres, var.xres_virtual, var.yres_virtual, var.xoffset,
+            var.yoffset, var.bits_per_pixel, var.grayscale, var.rotate, fix.line_length,
+            fix.smem_len);
 
     if (bpp_ != 8 && bpp_ != 16) {
         char buf[128];
@@ -98,6 +111,9 @@ bool Display::open(std::string& err) {
     // Env overrides, for when the probe guesses wrong on an unfamiliar unit.
     if (envFlag("EDH_INVERT")) inverted_ = true;
     if (envFlag("EDH_NO_INVERT")) inverted_ = false;
+    EDH_LOG("fb: palette %s (EDH_INVERT=%d EDH_NO_INVERT=%d)",
+            inverted_ ? "inverted" : "normal", envFlag("EDH_INVERT") ? 1 : 0,
+            envFlag("EDH_NO_INVERT") ? 1 : 0);
 
     memLen_ = static_cast<size_t>(stride_) * (h_ + yoff_);
     void* p = ::mmap(nullptr, memLen_, PROT_READ | PROT_WRITE, MAP_SHARED, fbfd_, 0);
@@ -175,8 +191,10 @@ void Display::refresh(const gfx::Rect& r, bool flash) {
     cfg.wfm_mode = flash ? WFM_GC16 : WFM_DU;
 
     // Note the argument order: top, left, width, height.
-    fbink_refresh(fbinkFd_, static_cast<uint32_t>(r.y), static_cast<uint32_t>(r.x),
-                  static_cast<uint32_t>(r.w), static_cast<uint32_t>(r.h), &cfg);
+    const int rc =
+        fbink_refresh(fbinkFd_, static_cast<uint32_t>(r.y), static_cast<uint32_t>(r.x),
+                      static_cast<uint32_t>(r.w), static_cast<uint32_t>(r.h), &cfg);
+    if (rc < 0) EDH_LOG("fbink_refresh failed rc=%d", rc);
     if (flash) fbink_wait_for_complete(fbinkFd_, LAST_MARKER);
 #else
     (void)r;
@@ -205,8 +223,11 @@ bool Touch::open(int screenW, int screenH, std::string& err) {
         FBInkInputDevice* devs =
             fbink_input_scan(INPUT_TOUCHSCREEN, static_cast<INPUT_DEVICE_TYPE_E>(0),
                              static_cast<INPUT_SETTINGS_TYPE_E>(0), &count);
+        EDH_LOG("touch: fbink_input_scan found %zu device(s)", devs ? count : 0);
         if (devs) {
             for (size_t i = 0; i < count; ++i) {
+                EDH_LOG("touch:   %s (%s) type=0x%x matched=%d", devs[i].path, devs[i].name,
+                        static_cast<unsigned>(devs[i].type), devs[i].matched ? 1 : 0);
                 if (devs[i].matched) {
                     path_ = devs[i].path;
                     name_ = devs[i].name;
@@ -259,6 +280,9 @@ bool Touch::open(int screenW, int screenH, std::string& err) {
     // Take the device exclusively, or the Kindle framework also sees our taps
     // and pops up its own chrome over the app.
     grabbed_ = ::ioctl(fd_, EVIOCGRAB, 1) >= 0;
+    EDH_LOG("touch: opened %s name=%s x=%d..%d y=%d..%d swap=%d flipx=%d flipy=%d grab=%s",
+            path_.c_str(), name_.c_str(), minX_, maxX_, minY_, maxY_, swapXY_ ? 1 : 0,
+            flipX_ ? 1 : 0, flipY_ ? 1 : 0, grabbed_ ? "ok" : std::strerror(errno));
     return true;
 }
 
@@ -291,6 +315,7 @@ void Touch::emitDown(std::vector<Event>& out, int64_t t) {
 
     x = std::clamp(x, 0, screenW_ - 1);
     y = std::clamp(y, 0, screenH_ - 1);
+    EDH_LOG("touch: raw %d,%d -> screen %d,%d", rawX_, rawY_, x, y);
 
     down_ = true;
     downX_ = x;
@@ -352,6 +377,8 @@ bool Touch::read(std::vector<Event>& out) {
                             // Infrared frames bounce; ignore a new contact that
                             // arrives immediately after the last one lifted.
                             if (t - lastUpMs_ < kRefractoryMs) {
+                                EDH_LOG("touch: bounce ignored (%lld ms after release)",
+                                        static_cast<long long>(t - lastUpMs_));
                                 suppressed_ = true;
                                 down_ = true;
                                 downMs_ = t;
